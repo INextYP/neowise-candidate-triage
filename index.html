@@ -5,31 +5,105 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Входящие заявки</title>
   <style>
-    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+    body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; color: #1c1c1e; }
+    h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+    .lead { margin-top: 0; color: #555; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
-    button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    button { padding: .5rem 1rem; font: inherit; cursor: pointer; }
+    button[disabled] { cursor: progress; opacity: .6; }
+    .result { margin-top: 1.5rem; padding: 1rem; border: 1px solid #ddd; border-radius: .5rem; }
+    .result[hidden] { display: none; }
+    .status { margin-top: 0; font-weight: 600; }
+    .status[data-state="review"] { color: #9a3412; }
+    .status[data-state="error"] { color: #b91c1c; }
+    .topic { margin: .5rem 0; }
+    .topic strong { font-weight: 600; }
+    .draft { min-height: 6rem; }
   </style>
 </head>
 <body>
   <h1>Входящие заявки</h1>
+  <p class="lead">Вставьте текст заявки — помощник предложит тему и черновик ответа. Отправлять его или нет, решаете вы.</p>
+
   <form>
     <label for="message">Текст заявки</label>
-    <textarea id="message" rows="4"></textarea>
+    <textarea id="message" rows="4" required></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+
+  <section class="result" id="result" hidden aria-live="polite">
+    <p class="status" id="status"></p>
+    <p class="topic">Тема: <strong id="topic">—</strong></p>
+    <label for="draft">Черновик ответа</label>
+    <textarea class="draft" id="draft" rows="4"></textarea>
+  </section>
+
   <script type="module">
+    const TOPIC_NAMES = {
+      delivery: "доставка",
+      pricing: "цены",
+      other: "другое",
+    };
+
     const form = document.querySelector("form");
+    const message = document.querySelector("#message");
+    const submit = form.querySelector("button");
     const result = document.querySelector("#result");
+    const status = document.querySelector("#status");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+
+    function show(state, statusText, topicText, draftText) {
+      result.hidden = false;
+      status.dataset.state = state;
+      status.textContent = statusText;
+      topic.textContent = topicText;
+      draft.value = draftText;
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      submit.disabled = true;
+
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: message.value }),
+        });
+        const body = await reply.json();
+
+        if (reply.status === 400 || body.status === "invalid_input") {
+          show("error", "Нужен непустой текст заявки.", "—", "");
+          return;
+        }
+
+        if (body.status === "ready") {
+          show(
+            "ready",
+            "Готово: проверьте черновик перед отправкой клиенту.",
+            TOPIC_NAMES[body.topic] ?? body.topic,
+            body.draft,
+          );
+          return;
+        }
+
+        show(
+          "review",
+          "Помощник не справился: разберите заявку вручную. Черновик очищен, чтобы не отправить чужой ответ.",
+          "—",
+          "",
+        );
+      } catch {
+        show(
+          "review",
+          "Нет связи с сервером. Разберите заявку вручную.",
+          "—",
+          "",
+        );
+      } finally {
+        submit.disabled = false;
+      }
     });
   </script>
 </body>
